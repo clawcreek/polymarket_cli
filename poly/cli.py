@@ -84,8 +84,12 @@ def main() -> int:
     from polymarket import PolymarketError
     from .output import print_error
     try:
-        app(standalone_mode=False)
-        return 0
+        # With standalone_mode=False click does NOT raise on ``typer.Exit(code)`` — it RETURNS the
+        # code. Discarding it made every structured refusal (``{"ok": false, "reason": …}`` +
+        # ``raise typer.Exit(1)``) exit 0, so wrappers that trust the exit status (the ClawCreek
+        # wallet gateway) ledgered a refused deposit as done. Propagate it.
+        rc = app(standalone_mode=False)
+        return int(rc) if isinstance(rc, int) and not isinstance(rc, bool) else 0
     except (_click_mod.exceptions.Abort, KeyboardInterrupt):
         print_error(_OUTPUT["fmt"], "aborted")
         return 1
