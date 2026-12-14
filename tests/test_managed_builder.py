@@ -82,3 +82,11 @@ def test_approval_retry_only_submits_missing_required_calls(managed, monkeypatch
     client.approve_erc20.side_effect = ValueError("relayer is paused")
     with pytest.raises(ValueError, match="paused"):
         setup.approve_cmd(ctx)
+
+
+def test_managed_wallet_show_never_returns_an_error_as_address(managed, monkeypatch):
+    from poly.groups import wallet
+
+    monkeypatch.setattr(wallet._context, "secure", Mock(side_effect=ValueError("account not initialized")))
+    with pytest.raises(ValueError, match="not initialized"):
+        wallet._api_wallet(None)
