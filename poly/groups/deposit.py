@@ -148,6 +148,11 @@ def deploy(
     """
     import time as _time
 
+    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        client = _context.secure(ctx, enroll=True)
+        emit(ctx.obj.output, {"ok": True, "deployed": True, "signer": str(client.signer),
+                              "wallet": str(client.wallet)})
+        return
     pk = _pk(ctx)
     signer = onchain.signer_address(pk)
 
@@ -290,7 +295,11 @@ def send(
     # failure used to do exactly that) and it MINTS pUSD to the EOA instead of the
     # trading account: funds "arrive" but every balance read shows 0. Same invariant
     # as build_secure_client: authoritative address or fail loudly.
-    w = wallet or config.resolve_deposit_wallet(pk)
+    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        # The sandbox can't choose a recipient, including via a misconfigured pin.
+        w = config.managed_wallet(config.load_settings(private_key=pk))
+    else:
+        w = wallet or config.resolve_deposit_wallet(pk)
     if not w:
         emit(ctx.obj.output, {"ok": False, "reason": "no_deposit_wallet",
                               "message": ("could not resolve the Polymarket account wallet (profile "

@@ -26,9 +26,9 @@ def public(ctx: typer.Context):
     return c._public
 
 
-def secure(ctx: typer.Context):
+def secure(ctx: typer.Context, *, enroll: bool = False):
     c = _ctx(ctx)
     if c._secure is None:
         settings = config.load_settings(private_key=c.private_key)
-        c._secure = config.build_secure_client(settings)
+        c._secure = config.build_secure_client(settings, enroll=enroll)
     return c._secure
