@@ -103,19 +103,24 @@ def resolve_environment():
     return dataclasses.replace(PRODUCTION, **overrides) if overrides else PRODUCTION
 
 
+def builder_credentials():
+    """Only the trusted backend populates these for gasless operations."""
+    from polymarket import BuilderApiKey
+
+    parts = [os.environ.get("POLYMARKET_BUILDER_" + k, "").strip()
+             for k in ("API_KEY", "SECRET", "PASSPHRASE")]
+    if not any(parts):
+        return None
+    if not all(parts):
+        raise ValueError("Incomplete platform Builder configuration")
+    return BuilderApiKey(key=parts[0], secret=parts[1], passphrase=parts[2])
+
+
 def resolve_relayer_api_key(private_key: str):
-    """Build the SDK RelayerApiKey from env, or None.
-
-    Polymarket's deposit-wallet (gasless) flow — required to SUBMIT live orders and to
-    run gasless trading approvals — needs a Relayer/Builder API key. That key is a UUID
-    minted at polymarket.com (Settings -> API Keys) and registered to your signer EOA;
-    it is NOT derivable from the private key, so it must be supplied explicitly via
-    POLYMARKET_RELAYER_API_KEY. POLYMARKET_RELAYER_ADDRESS overrides the on-key address
-    (defaults to the signer's EOA, which is what the key is registered to).
-
-    Unset (the default) returns None => the EOA flow: public reads and LOCAL signing
-    work, but live order submission is rejected by CLOB ("maker address not allowed,
-    use the deposit wallet flow")."""
+    """Use platform Builder credentials first, then the legacy signer-bound key."""
+    builder = builder_credentials()
+    if builder is not None:
+        return builder
     key = os.environ.get("POLYMARKET_RELAYER_API_KEY")
     if not key:
         return None
@@ -158,8 +163,44 @@ def resolve_deposit_wallet(private_key: str):
     return str(wallet) if wallet else None
 
 
-def build_secure_client(settings: Settings):
+def managed_wallet(settings: Settings, *, enroll: bool = False) -> str | None:
+    """Only explicit enrollment may select the SDK's current Deposit Wallet.
+
+    Keep an existing pin/profile even if the current factory would derive a
+    different address. Never mistake an unavailable profile service for a new user.
+    """
+    from eth_account import Account
+    from polymarket._internal.wallet import classify_wallet_type
+
+    signer = Account.from_key(settings.private_key).address
+    wallet = settings.wallet_address
+    if not wallet:
+        with build_public_client() as public:
+            profile = public.get_public_profile(signer)
+        if profile is None:
+            if enroll:
+                return None
+            raise ValueError("Polymarket account not initialized. Run poly-setup first.")
+        if not profile.wallet:
+            raise ValueError("Polymarket profile has no account wallet. Check the existing account.")
+        wallet = str(profile.wallet)
+    kind = classify_wallet_type(signer=signer, wallet=wallet,
+                                config=resolve_environment().wallet_derivation)
+    if kind == "EOA":
+        raise ValueError("The signer address cannot be used as the Polymarket account wallet.")
+    return wallet
+
+
+def build_secure_client(settings: Settings, *, enroll: bool = False):
     from polymarket import SecureClient
+
+    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        auth = resolve_relayer_api_key(settings.private_key)
+        if enroll and auth is None:
+            raise ValueError("Platform relayer is not configured")
+        wallet = managed_wallet(settings, enroll=enroll)
+        return SecureClient.create(private_key=settings.private_key, wallet=wallet,
+                                   environment=resolve_environment(), api_key=auth)
 
     # Wallet resolution — NEVER fall back to the SDK's local derivation. One key derives
     # several addresses and the derived pick is not always the account Polymarket assigned

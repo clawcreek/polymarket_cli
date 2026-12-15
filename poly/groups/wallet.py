@@ -46,6 +46,9 @@ def _store_key(key: str) -> str:
 def _api_wallet(ctx: typer.Context) -> str:
     """The SDK-derived API wallet (Polymarket's "API use only" address) that
     holds funds and trades (network call)."""
+    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        # Preserve setup and network failures as command errors, never as addresses.
+        return str(_context.secure(ctx).wallet)
     try:
         return str(_context.secure(ctx).wallet)
     except Exception as exc:  # never let a network/auth hiccup break `show`
@@ -92,6 +95,8 @@ def show(ctx: typer.Context) -> None:
     fields = {"signer_eoa": eoa, "api_wallet": api_wallet, "key_source": key_source}
     if api_wallet:
         fields = {**fields, "wallet_source": _wallet_source(cfg), "note": API_WALLET_NOTE}
+    if api_wallet and os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        fields["note"] = "Trading account only. Use the gateway funding flow."
     if not key:
         fields = {**fields, "note": (
             "no signer key found — checked --private-key, POLYMARKET_PRIVATE_KEY, "
@@ -103,7 +108,9 @@ def show(ctx: typer.Context) -> None:
 @app.command()
 def address(ctx: typer.Context) -> None:
     """Print your api_wallet address (holds funds and trades; do NOT send funds to it)."""
-    emit(_fmt(ctx), {"address": str(_context.secure(ctx).wallet), "note": API_WALLET_NOTE})
+    note = ("Trading account only. Use the gateway funding flow."
+            if os.getenv("POLYMARKET_MANAGED_WALLET") == "1" else API_WALLET_NOTE)
+    emit(_fmt(ctx), {"address": str(_context.secure(ctx).wallet), "note": note})
 
 
 @app.command()

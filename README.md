@@ -179,6 +179,20 @@ Global options (before the command): `-o, --output table|json` (default `table`)
 `approve` sets the one-time gasless trading approvals; `redeem` collects your winnings from a resolved
 market; `report` fetches a precomputed market report when one is configured.
 
+### Managed wallet setup
+
+A trusted gateway can set `POLYMARKET_MANAGED_WALLET=1` and provide
+`POLYMARKET_BUILDER_API_KEY`, `POLYMARKET_BUILDER_SECRET` and
+`POLYMARKET_BUILDER_PASSPHRASE` to relayed commands only. Keep these values out of
+the sandbox and the user interface. The complete set takes precedence over the
+legacy signer-bound Relayer key. Partial sets fail.
+
+After user authorization, run `poly -o json approve`. It checks the wallet pin or profile
+against the signer, deploys the current Deposit Wallet for a new account and submits
+only missing trading approvals. Save the returned `wallet` after `trading_approved`
+is true. Reads never select an unverified fallback address. A failed profile lookup
+must be resolved before enrollment. Use the gateway funding flow after setup.
+
 ### Collecting winnings
 
 A resolved market doesn't pay out by itself. `poly data positions` marks claimable rows with
@@ -189,7 +203,7 @@ poly -o json data positions                       # look for redeemable: true
 poly -o json redeem --slug <market-slug>          # or --condition-id <id>
 ```
 
-Gasless when a Relayer key is configured; otherwise it broadcasts from your signer and needs MATIC.
+Gasless redemption uses the configured Builder or Relayer credentials.
 
 `poly buy`/`sell` are friendly aliases for `clob create-order` / `market-order`. Run `poly <group> --help`
 or `poly <group> <command> --help` for full options.
