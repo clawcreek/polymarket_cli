@@ -2,8 +2,8 @@
 import typer
 
 from .. import context as _context
+from .. import data_api
 from ..output import emit
-from ..pagination import collect
 
 app = typer.Typer(no_args_is_help=True, help="On-chain portfolio data.")
 
@@ -27,12 +27,11 @@ def _resolve_user(ctx: typer.Context, address: str | None) -> str:
 def positions(ctx: typer.Context, address: str = typer.Argument(None), limit: int = 20) -> None:
     """List positions for ADDRESS (default: your api_wallet)."""
     user = _resolve_user(ctx, address)
-    emit(ctx.obj.output, collect(_context.public(ctx).list_positions(user=user, page_size=limit)),
-         columns=POSITION_COLUMNS)
+    emit(ctx.obj.output, data_api.positions(user, limit), columns=POSITION_COLUMNS)
 
 
 @app.command()
 def value(ctx: typer.Context, address: str = typer.Argument(None)) -> None:
     """Portfolio value for ADDRESS (default: your api_wallet)."""
     user = _resolve_user(ctx, address)
-    emit(ctx.obj.output, _context.public(ctx).get_portfolio_values(user=user))
+    emit(ctx.obj.output, data_api.value(user))
