@@ -77,7 +77,8 @@ The trading flow is:
 | `poly/groups/wallet.py` | `wallet` sub-app: `create`, `import`, `show`, `address`, `reset`. `show` also reports `wallet_source` (`config.json` \| `polymarket_profile`). |
 | `poly/groups/redeem.py` | top-level `redeem`: collects winnings from a resolved market via the SDK's `redeem_positions` (one of `--condition-id` / `--slug`). Gasless through the relayer flow. |
 | `poly/groups/report.py` | top-level `report`: clawcreek precomputed-report fast path (additive; reads `$POLYMARKET_REPORT_URL`). |
-| `poly/groups/data.py` | `data` sub-app: `positions`, `value`. |
+| `poly/groups/data.py` | `data` sub-app: `positions`, `value`. Both read through `poly/data_api.py`, not the SDK. |
+| `poly/data_api.py` | Data API **v2** reads (`/v2/positions`, `/v2/value`) on `POLYMARKET_DATA_URL`. The pinned SDK still calls the retired v1 paths; rows are mapped back to the v1 field names (`size`, `cur_price`, `cash_pnl`, …) that ClawCreek and the skills read. Drop it when the SDK is upgraded past 0.10. |
 | `poly/groups/setup.py` | `setup` command: interactive wizard that writes `~/.config/polymarket/config.json`. |
 
 ### Design points to preserve when editing
