@@ -117,8 +117,12 @@ def test_approval_checks_respect_public_rpc_batch_limit():
     assert [m.spender for m in missing.erc20] == [erc20[0].spender] and not missing.erc1155
 
 
-def _run_order(monkeypatch, client, missing_sequence):
-    monkeypatch.setattr(approvals_mod, "missing_approvals", Mock(side_effect=missing_sequence))
+V2_TOKEN = "894767288122366315829332310715542163457059373987711798578391527407208103936"
+LEGACY_TOKEN = "21742633143463906290569050155826241533067272736897614950488156847949938836455"
+
+
+def _run_order(monkeypatch, client, missing, token=V2_TOKEN):
+    monkeypatch.setattr(approvals_mod, "missing_approvals", missing)
     monkeypatch.setattr(trade, "live_price", lambda pub, token, side: None)
     monkeypatch.setattr(trade, "_preview_dict", lambda *a: {})
     monkeypatch.setattr(trade, "_build_signed", lambda client, plan: "signed")
@@ -128,32 +132,48 @@ def _run_order(monkeypatch, client, missing_sequence):
     monkeypatch.setattr(trade.orders, "is_accepted", lambda r: True)
     ctx = SimpleNamespace(obj=SimpleNamespace(output="json"))
     rc = trade.run(ctx, pub=None, secure_factory=lambda: client, target=None,
-                   plan=SimpleNamespace(token_id="t", side="BUY"),
-                   dry_run=False, yes=True)
+                   plan=SimpleNamespace(token_id=token, side="BUY"), dry_run=False, yes=True)
     return rc, posted
 
 
-def test_managed_order_first_adds_missing_v2_approvals(managed, monkeypatch):
+def _module_client():
     cfg = config.environment_config(PRODUCTION)
     _, erc1155 = approvals._required_trading_approvals(cfg)
     module = next(x for x in erc1155 if x.operator == cfg.binary_module)
     client = Mock(wallet="account")
     client._ctx.environment_config = cfg
-    rc, posted = _run_order(monkeypatch, client, [_state([], [module]).missing])
+    return client, module
+
+
+def test_managed_v2_order_first_adds_missing_approvals(managed, monkeypatch):
+    client, module = _module_client()
+    rc, posted = _run_order(monkeypatch, client, Mock(return_value=_state([], [module]).missing))
     assert rc == 0 and posted.call_count == 1
     client.approve_erc1155_for_all.assert_called_once_with(
         token_address=module.token_address, operator_address=module.operator, approved=True)
 
 
-def test_managed_order_is_not_posted_when_approvals_fail(managed, monkeypatch):
-    cfg = config.environment_config(PRODUCTION)
-    _, erc1155 = approvals._required_trading_approvals(cfg)
-    module = next(x for x in erc1155 if x.operator == cfg.binary_module)
-    client = Mock(wallet="account")
-    client._ctx.environment_config = cfg
+def test_managed_legacy_order_never_touches_the_rpc(managed, monkeypatch):
+    client, _ = _module_client()
+    read = Mock(side_effect=AssertionError("no RPC for a pre-v2 market"))
+    rc, posted = _run_order(monkeypatch, client, read, token=LEGACY_TOKEN)
+    assert rc == 0 and posted.call_count == 1
+
+
+def test_managed_order_goes_ahead_when_the_approval_read_fails(managed, monkeypatch):
+    client, _ = _module_client()
+    rc, posted = _run_order(monkeypatch, client, Mock(side_effect=RuntimeError("rpc 429")))
+    assert rc == 0 and posted.call_count == 1
+    client.approve_erc1155_for_all.assert_not_called()
+
+
+def test_failed_top_up_stops_the_order_as_not_submitted(managed, monkeypatch):
+    client, module = _module_client()
     client.approve_erc1155_for_all.side_effect = ValueError("relayer is paused")
-    with pytest.raises(ValueError, match="paused"):
-        _run_order(monkeypatch, client, [_state([], [module]).missing])
+    with pytest.raises(ValueError, match="allowance setup failed; order not submitted") as err:
+        _run_order(monkeypatch, client, Mock(return_value=_state([], [module]).missing))
+    # The ClawCreek gateway books "allowance" errors as not submitted and releases the hold.
+    assert "allowance" in str(err.value).lower()
 
 
 def test_managed_wallet_show_never_returns_an_error_as_address(managed, monkeypatch):
