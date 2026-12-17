@@ -35,9 +35,11 @@ def submit_missing(client, *, strict: bool) -> list[dict]:
 
     strict=True re-raises the first failure (the managed wallet must not trade half-approved);
     otherwise failures are reported per row and the loop continues."""
-    cfg = client._ctx.environment_config
-    optional = optional_targets(cfg)
-    missing = missing_approvals(client, cfg)
+    return submit(client, missing_approvals(client, client._ctx.environment_config), strict=strict)
+
+
+def submit(client, missing, *, strict: bool) -> list[dict]:
+    optional = optional_targets(client._ctx.environment_config)
     results: list[dict] = []
     for a in missing.erc20:
         if str(a.spender).lower() in optional:

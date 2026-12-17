@@ -210,6 +210,28 @@ def _submit(client, signed) -> object:
         raise
 
 
+def _top_up_v2_approvals(client, token_id: str) -> list[dict]:
+    """Managed wallet, protocol v2 market: add the approvals an account set up before v2 lacks.
+
+    Only v2 orders need them, so other orders never touch the RPC. A failed read is skipped (the
+    order may not need anything, and the CLOB still refuses a truly unapproved one); a failed
+    submission stops the order with a message the ClawCreek gateway reads as "not submitted"."""
+    if os.getenv("POLYMARKET_MANAGED_WALLET") != "1":
+        return []
+    from polymarket._internal.protocol import is_v2_position_id
+
+    if not is_v2_position_id(str(token_id)):
+        return []
+    try:
+        missing = approvals.missing_approvals(client, client._ctx.environment_config)
+    except Exception:  # noqa: BLE001 — read-only check; a flaky public RPC must not block the order
+        return []
+    try:
+        return approvals.submit(client, missing, strict=True)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Trading allowance setup failed; order not submitted: {exc}") from exc
+
+
 def run(ctx, *, pub, secure_factory, target, plan: OrderPlan, dry_run: bool, yes: bool) -> int:
     """Emit preview; dry-run emits signed identity & returns 0 without posting;
     else confirm + submit; returns exit code 0/1."""
@@ -218,6 +240,7 @@ def run(ctx, *, pub, secure_factory, target, plan: OrderPlan, dry_run: bool, yes
     book = live_price(pub, plan.token_id, plan.side)
     emit(fmt, _preview_dict(target, plan, client, book))
 
+    added = [] if dry_run else _top_up_v2_approvals(client, plan.token_id)
     signed = _build_signed(client, plan)
 
     if dry_run:
@@ -228,10 +251,9 @@ def run(ctx, *, pub, secure_factory, target, plan: OrderPlan, dry_run: bool, yes
         emit(fmt, {"aborted": True})
         return 1
 
-    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
-        # Accounts approved before Polymarket's protocol v2 lack the new-market approvals; their
-        # orders on v2 markets would be rejected. Read-only when nothing is missing.
-        approvals.submit_missing(client, strict=True)
     resp = _submit(client, signed)
-    emit(fmt, {"result": orders.describe_response(resp)})
+    out = {"result": orders.describe_response(resp)}
+    if added:
+        out["approvals_added"] = added
+    emit(fmt, out)
     return 0 if orders.is_accepted(resp) else 1
