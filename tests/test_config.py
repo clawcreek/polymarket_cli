@@ -139,5 +139,22 @@ def test_build_secure_client_prefers_the_pin_over_the_lookup(monkeypatch):
                         lambda pk: pytest.fail("must not look up when a pin exists"))
     import polymarket
     monkeypatch.setattr(polymarket.SecureClient, "create", staticmethod(fake_create))
-    config.build_secure_client(config.Settings(private_key=_PK, wallet_address="0xPINNED"))
-    assert seen["wallet"] == "0xPINNED"
+    config.build_secure_client(config.Settings(private_key=_PK, wallet_address=_own_wallet()))
+    assert seen["wallet"] == _own_wallet()
+
+
+def _own_wallet():
+    from eth_account import Account
+    from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+
+    return derive_beacon_deposit_wallet_address(Account.from_key(_PK).address,
+                                                config.environment_config().wallet_derivation)
+
+
+def test_build_secure_client_refuses_a_wallet_the_signer_does_not_own(monkeypatch):
+    import polymarket
+    monkeypatch.setattr(polymarket.SecureClient, "create",
+                        staticmethod(lambda **kw: pytest.fail("must not build a client")))
+    with pytest.raises(ValueError, match="does not belong"):
+        config.build_secure_client(config.Settings(
+            private_key=_PK, wallet_address="0x0000000000000000000000000000000000000001"))
