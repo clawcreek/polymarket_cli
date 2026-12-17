@@ -22,6 +22,25 @@ def setup_cmd(ctx: typer.Context, private_key: str = typer.Option(None, "--priva
     emit(fmt, {"address": Account.from_key(key).address, "config": str(CONFIG_PATH)})
 
 
+# Public Polygon RPCs refuse larger JSON-RPC batches (polygon.drpc.org, the SDK's default:
+# "Batch of more than 10 requests are not allowed", HTTP 400). The SDK checks every required
+# approval in one batch and only splits on 5xx, so the checks are chunked here.
+_RPC_BATCH_LIMIT = 10
+
+
+def _missing_approvals(client, cfg):
+    from polymarket._internal.actions.relayer import approvals
+
+    erc20, erc1155 = approvals._required_trading_approvals(cfg)
+    checks = approvals._build_approval_checks(wallet=approvals._normalize_wallet(str(client.wallet)),
+                                              erc20=erc20, erc1155=erc1155)
+    requests = [(str(c.to), c.data) for c in [*checks[0], *checks[1]]]
+    results: list[str] = []
+    for i in range(0, len(requests), _RPC_BATCH_LIMIT):
+        results.extend(client._ctx.rpc.eth_call_batch(requests[i:i + _RPC_BATCH_LIMIT]))
+    return approvals._parse_trading_approvals_state(erc20=erc20, erc1155=erc1155, results=results).missing
+
+
 def _optional_targets(cfg) -> set[str]:
     # Not needed to TRADE: the auto-redeem operator (the relayer does not whitelist it) and
     # the perps deposit contract. They are never submitted, so they cannot block setup.
@@ -38,15 +57,13 @@ def approve_cmd(ctx: typer.Context) -> None:
     retry never resubmits completed ones, and accounts approved before Polymarket's protocol v2
     (new-market exchange and router) get just the new ones. Non-interactive. Idempotent.
     """
-    from polymarket._internal.actions.relayer import approvals
-
     managed = os.getenv("POLYMARKET_MANAGED_WALLET") == "1"
     client = secure(ctx, enroll=True) if managed else secure(ctx)
     cfg = client._ctx.environment_config
     optional = _optional_targets(cfg)
-    state = approvals.get_trading_approvals_state_sync(client._ctx.rpc, wallet=client.wallet, config=cfg)
-    erc20 = [a for a in state.missing.erc20 if str(a.spender).lower() not in optional]
-    erc1155 = [a for a in state.missing.erc1155 if str(a.operator).lower() not in optional]
+    missing = _missing_approvals(client, cfg)
+    erc20 = [a for a in missing.erc20 if str(a.spender).lower() not in optional]
+    erc1155 = [a for a in missing.erc1155 if str(a.operator).lower() not in optional]
     results: list[dict] = []
     for a in erc20:
         try:
