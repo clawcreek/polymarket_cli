@@ -52,16 +52,19 @@ def test_resolve_environment_overrides_only_set_urls(monkeypatch):
     monkeypatch.setenv("POLYMARKET_CLOB_URL", "http://proxy:7001")
     monkeypatch.setenv("POLYMARKET_GAMMA_URL", "http://proxy:7002")
     from polymarket.environments import PRODUCTION
-    env = config.resolve_environment()
+    env = config.environment_config()
+    prod = config.environment_config(PRODUCTION)
     # overridden
     assert env.clob_url == "http://proxy:7001"
     assert env.gamma_url == "http://proxy:7002"
     # untouched URLs stay production
-    assert env.data_url == PRODUCTION.data_url
+    assert env.data_url == prod.data_url
     # chain id + contract addresses MUST stay production (order signatures depend on them)
-    assert env.chain_id == PRODUCTION.chain_id
-    assert env.collateral_token == PRODUCTION.collateral_token
-    assert env.standard_exchange == PRODUCTION.standard_exchange
+    assert env.chain_id == prod.chain_id
+    assert env.collateral_token == prod.collateral_token
+    assert env.standard_exchange == prod.standard_exchange
+    assert env.exchange_v3 == prod.exchange_v3
+    assert config.resolve_environment().name == PRODUCTION.name
 
 
 def test_resolve_relayer_api_key_none_without_env(monkeypatch):
@@ -136,5 +139,22 @@ def test_build_secure_client_prefers_the_pin_over_the_lookup(monkeypatch):
                         lambda pk: pytest.fail("must not look up when a pin exists"))
     import polymarket
     monkeypatch.setattr(polymarket.SecureClient, "create", staticmethod(fake_create))
-    config.build_secure_client(config.Settings(private_key=_PK, wallet_address="0xPINNED"))
-    assert seen["wallet"] == "0xPINNED"
+    config.build_secure_client(config.Settings(private_key=_PK, wallet_address=_own_wallet()))
+    assert seen["wallet"] == _own_wallet()
+
+
+def _own_wallet():
+    from eth_account import Account
+    from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+
+    return derive_beacon_deposit_wallet_address(Account.from_key(_PK).address,
+                                                config.environment_config().wallet_derivation)
+
+
+def test_build_secure_client_refuses_a_wallet_the_signer_does_not_own(monkeypatch):
+    import polymarket
+    monkeypatch.setattr(polymarket.SecureClient, "create",
+                        staticmethod(lambda **kw: pytest.fail("must not build a client")))
+    with pytest.raises(ValueError, match="does not belong"):
+        config.build_secure_client(config.Settings(
+            private_key=_PK, wallet_address="0x0000000000000000000000000000000000000001"))

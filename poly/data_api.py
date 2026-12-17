@@ -1,9 +1,8 @@
 """Polymarket Data API v2 reads for `data positions` / `data value`.
 
-The pinned SDK (0.1.0b9) still calls the v1 paths (`/positions`, `/value`), which Polymarket
-retired ("Data API v1 has been retired"). The SDK moved to v2 in 0.10.0, but upgrading it
-touches enrollment and approvals, so these two reads call v2 directly and map each row back
-to the field names the v1 SDK models produced. Callers (the ClawCreek Live page, skills,
+Polymarket retired the v1 paths (`/positions`, `/value`). The SDK reads v2 now, but its v2
+models rename the fields, so these two reads call v2 directly and map each row back to the
+field names the v1 SDK models produced. Callers (the ClawCreek Live page, skills,
 dashboards) keep reading `size`, `cur_price`, `cash_pnl`, … unchanged.
 """
 
@@ -36,7 +35,7 @@ _FIELDS = (
 
 
 def _get(path: str, params: dict) -> dict:
-    base = config.resolve_environment().data_url.rstrip("/")
+    base = config.environment_config().data_url.rstrip("/")
     url = f"{base}{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": "poly-cli/1.0"})
     try:

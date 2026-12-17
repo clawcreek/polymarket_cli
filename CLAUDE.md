@@ -11,7 +11,7 @@ Use **`uv`** for everything. The project requires **Python ≥3.11**, but the sy
 running `python3 -m pytest` or `pytest` directly will fail. `uv run` selects the right interpreter and venv.
 
 ```bash
-uv sync --extra dev          # create .venv + install deps (SDK is a prerelease; allowed via [tool.uv])
+uv sync --extra dev          # create .venv + install deps
 # Key setup (pick one):
 poly setup                   # interactive wizard — writes ~/.config/polymarket/config.json
 poly wallet import 0x<key>   # non-interactively import a key
@@ -41,7 +41,8 @@ the tool was built to avoid.
 
 ## SDK and wallet model
 
-- Built on the **official unified `polymarket-client` SDK** (`Polymarket/py-sdk`, prerelease `0.1.0b9`),
+- Built on the **official unified `polymarket-client` SDK** (`Polymarket/py-sdk`, pinned `0.24.0`; needed for
+  Polymarket protocol v2 markets — older pins sign their orders as protocol "2" and get `invalid POLY_1271 signature`),
   imported as `from polymarket import ...` — **not** the legacy `py-clob-client-v2`.
 - `PublicClient()` for unauthenticated market reads; `SecureClient.create(private_key=, wallet=)`
   for signing/submitting. Both are imported **lazily** inside `poly/config.py` so pure-logic tests don't pay
@@ -78,7 +79,7 @@ The trading flow is:
 | `poly/groups/redeem.py` | top-level `redeem`: collects winnings from a resolved market via the SDK's `redeem_positions` (one of `--condition-id` / `--slug`). Gasless through the relayer flow. |
 | `poly/groups/report.py` | top-level `report`: clawcreek precomputed-report fast path (additive; reads `$POLYMARKET_REPORT_URL`). |
 | `poly/groups/data.py` | `data` sub-app: `positions`, `value`. Both read through `poly/data_api.py`, not the SDK. |
-| `poly/data_api.py` | Data API **v2** reads (`/v2/positions`, `/v2/value`) on `POLYMARKET_DATA_URL`. The pinned SDK still calls the retired v1 paths; rows are mapped back to the v1 field names (`size`, `cur_price`, `cash_pnl`, …) that ClawCreek and the skills read. Drop it when the SDK is upgraded past 0.10. |
+| `poly/data_api.py` | Data API **v2** reads (`/v2/positions`, `/v2/value`) on `POLYMARKET_DATA_URL`, with rows mapped back to the v1 field names (`size`, `cur_price`, `cash_pnl`, …) that ClawCreek and the skills read. Kept after the SDK upgrade because the SDK's v2 models use different names. |
 | `poly/groups/setup.py` | `setup` command: interactive wizard that writes `~/.config/polymarket/config.json`. |
 
 ### Design points to preserve when editing

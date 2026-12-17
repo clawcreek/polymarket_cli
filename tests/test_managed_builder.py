@@ -9,6 +9,7 @@ from polymarket._internal.actions.relayer import approvals
 from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
 from polymarket.errors import UserInputError
 from polymarket.environments import PRODUCTION
+from polymarket.models.trading import MissingTradingApprovals, TradingApprovalsState
 
 from poly import config
 from poly.groups import setup
@@ -43,7 +44,7 @@ def test_enrollment_only_for_absent_profile(managed, monkeypatch):
 
 def test_managed_wallet_preserves_existing_account_and_rejects_wrong_signer(managed, monkeypatch):
     signer = Account.from_key(managed.private_key).address
-    wallet = derive_beacon_deposit_wallet_address(signer, PRODUCTION.wallet_derivation)
+    wallet = derive_beacon_deposit_wallet_address(signer, config.environment_config(PRODUCTION).wallet_derivation)
     public = Mock()
     public.get_public_profile.return_value = SimpleNamespace(wallet=wallet)
     monkeypatch.setattr(config, "build_public_client", lambda: nullcontext(public))
@@ -61,18 +62,22 @@ def test_incomplete_builder_never_falls_back_to_old_key(managed, monkeypatch):
         config.resolve_relayer_api_key(managed.private_key)
 
 
+def _state(erc20=(), erc1155=()):
+    return TradingApprovalsState(missing=MissingTradingApprovals(erc20=tuple(erc20), erc1155=tuple(erc1155)),
+                                 is_fully_approved=not erc20 and not erc1155)
+
+
 def test_approval_retry_only_submits_missing_required_calls(managed, monkeypatch):
+    cfg = config.environment_config(PRODUCTION)
     client = Mock(wallet="account", signer="signer")
-    client._ctx.environment = PRODUCTION
+    client._ctx.environment_config = cfg
     monkeypatch.setattr(setup, "secure", lambda ctx, enroll: client)
-    erc20, erc1155 = approvals._required_trading_approvals(PRODUCTION)
-    a = erc20[0]
-    needed = approvals.erc20_approval_call(token_address=a.token_address, spender=a.spender, amount=a.amount)
-    auto = next(a for a in erc1155 if a.operator == PRODUCTION.auto_redeem_operator)
-    optional = approvals.erc1155_set_approval_for_all_call(
-        token_address=auto.token_address, operator=auto.operator, approved=True)
-    monkeypatch.setattr(approvals, "resolve_missing_trading_approval_calls_sync",
-                        Mock(side_effect=[[needed, optional], [optional], [needed]]))
+    erc20, erc1155 = approvals._required_trading_approvals(cfg)
+    a = next(x for x in erc20 if x.spender == cfg.exchange_v3)          # a protocol-v2 approval
+    perps = next(x for x in erc20 if x.spender == cfg.perps_deposit_contract)
+    auto = next(x for x in erc1155 if x.operator == cfg.auto_redeem_operator)
+    monkeypatch.setattr(approvals, "get_trading_approvals_state_sync", Mock(side_effect=[
+        _state([a, perps], [auto]), _state([perps], [auto]), _state([a])]))
     ctx = SimpleNamespace(obj=SimpleNamespace(output="json"))
     setup.approve_cmd(ctx)
     setup.approve_cmd(ctx)

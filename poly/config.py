@@ -96,11 +96,26 @@ _URL_ENV = {
 def resolve_environment():
     """Return the SDK Environment, with any per-host URL overrides from the
     POLYMARKET_*_URL env vars applied on top of PRODUCTION. No env vars set
-    (the common case) returns PRODUCTION unchanged."""
+    (the common case) returns PRODUCTION unchanged.
+
+    The SDK's Environment is opaque (no public fields or constructor), so overrides go
+    through the SDK's own environment-config helpers. The SDK version is pinned; re-check
+    this when bumping it."""
+    from polymarket._internal.environment import get_environment_config, with_environment_config
     from polymarket.environments import PRODUCTION
 
     overrides = {field: os.environ[env] for field, env in _URL_ENV.items() if os.environ.get(env)}
-    return dataclasses.replace(PRODUCTION, **overrides) if overrides else PRODUCTION
+    if not overrides:
+        return PRODUCTION
+    return with_environment_config(
+        PRODUCTION, config=dataclasses.replace(get_environment_config(PRODUCTION), **overrides))
+
+
+def environment_config(environment=None):
+    """The resolved environment's addresses and URLs (`data_url`, `wallet_derivation`, …)."""
+    from polymarket._internal.environment import get_environment_config
+
+    return get_environment_config(environment or resolve_environment())
 
 
 def builder_credentials():
@@ -163,6 +178,21 @@ def resolve_deposit_wallet(private_key: str):
     return str(wallet) if wallet else None
 
 
+def _owned_wallet_kind(signer: str, wallet: str) -> str:
+    """The wallet's type, refusing one this signer does not own.
+
+    The SDK's classify_wallet_type (and SecureClient.create) treats any wallet it cannot derive
+    from the signer as a session-key Deposit Wallet, so a wrong or foreign address would pass
+    silently and surface later as an order-signature rejection."""
+    from polymarket._internal.wallet import try_classify_wallet_type
+
+    kind = try_classify_wallet_type(signer=signer, wallet=wallet,
+                                    config=environment_config().wallet_derivation)
+    if kind is None:
+        raise ValueError(f"Wallet {wallet} does not belong to this signer. Check the pinned wallet_address.")
+    return kind
+
+
 def managed_wallet(settings: Settings, *, enroll: bool = False) -> str | None:
     """Only explicit enrollment may select the SDK's current Deposit Wallet.
 
@@ -170,7 +200,6 @@ def managed_wallet(settings: Settings, *, enroll: bool = False) -> str | None:
     different address. Never mistake an unavailable profile service for a new user.
     """
     from eth_account import Account
-    from polymarket._internal.wallet import classify_wallet_type
 
     signer = Account.from_key(settings.private_key).address
     wallet = settings.wallet_address
@@ -184,8 +213,7 @@ def managed_wallet(settings: Settings, *, enroll: bool = False) -> str | None:
         if not profile.wallet:
             raise ValueError("Polymarket profile has no account wallet. Check the existing account.")
         wallet = str(profile.wallet)
-    kind = classify_wallet_type(signer=signer, wallet=wallet,
-                                config=resolve_environment().wallet_derivation)
+    kind = _owned_wallet_kind(signer, wallet)
     if kind == "EOA":
         raise ValueError("The signer address cannot be used as the Polymarket account wallet.")
     return wallet
@@ -219,6 +247,9 @@ def build_secure_client(settings: Settings, *, enroll: bool = False):
             "automatically on the next run). Until then, market reads work but account "
             "reads/trading cannot. Advanced fallback: pin wallet_address in config.json."
         )
+    from eth_account import Account
+
+    _owned_wallet_kind(Account.from_key(settings.private_key).address, wallet)
     return SecureClient.create(
         private_key=settings.private_key,
         wallet=wallet,

@@ -181,7 +181,7 @@ def deploy(
         raise typer.Exit(1)
 
     # Factory address comes from the SDK environment (single source of truth).
-    factory = config.resolve_environment().wallet_derivation.deposit_wallet_factory
+    factory = config.environment_config().wallet_derivation.deposit_wallet_factory
     try:
         resp = _relayer_request("/submit", method="POST",
                                 body=_wallet_create_payload(signer, str(factory)),
