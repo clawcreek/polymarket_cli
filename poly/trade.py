@@ -11,7 +11,9 @@ on InsufficientAllowanceError.
 from dataclasses import dataclass
 from decimal import Decimal
 
-from . import orders
+import os
+
+from . import approvals, orders
 from .market import resolve_target, live_price
 from .output import emit
 
@@ -200,8 +202,9 @@ def _submit(client, signed) -> object:
     except Exception as exc:  # noqa: BLE001
         if InsufficientAllowanceError and isinstance(exc, InsufficientAllowanceError):
             emit("table", {"allowance_error": str(exc)})
-            if _confirm('Run setup_trading_approvals()? This submits an ON-CHAIN transaction. Type "YES": '):
-                client.setup_trading_approvals()
+            if _confirm('Set up the missing trading approvals? This submits ON-CHAIN transactions. Type "YES": '):
+                # Not the SDK's setup_trading_approvals(): its single RPC batch exceeds public RPC limits.
+                approvals.submit_missing(client, strict=True)
                 return orders.post_signed_order(client, signed)
             raise SystemExit("Aborted: approvals not set up.")
         raise
@@ -225,6 +228,10 @@ def run(ctx, *, pub, secure_factory, target, plan: OrderPlan, dry_run: bool, yes
         emit(fmt, {"aborted": True})
         return 1
 
+    if os.getenv("POLYMARKET_MANAGED_WALLET") == "1":
+        # Accounts approved before Polymarket's protocol v2 lack the new-market approvals; their
+        # orders on v2 markets would be rejected. Read-only when nothing is missing.
+        approvals.submit_missing(client, strict=True)
     resp = _submit(client, signed)
     emit(fmt, {"result": orders.describe_response(resp)})
     return 0 if orders.is_accepted(resp) else 1

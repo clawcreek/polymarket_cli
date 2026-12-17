@@ -214,7 +214,7 @@ class _FakeAllowanceError(Exception):
 
 
 def test_submit_retries_after_allowance_error(monkeypatch):
-    """_submit retries post after setup_trading_approvals when InsufficientAllowanceError is raised."""
+    """_submit retries post after submitting the missing approvals on InsufficientAllowanceError."""
     monkeypatch.setattr(trade, "InsufficientAllowanceError", _FakeAllowanceError)
 
     calls = []
@@ -227,11 +227,9 @@ def test_submit_retries_after_allowance_error(monkeypatch):
         return SimpleNamespace(ok=True, order_id="rid1", status="open")
 
     approvals_called = []
-    client = SimpleNamespace(
-        wallet="0xw",
-        post_order=fake_post,
-        setup_trading_approvals=lambda: approvals_called.append(True),
-    )
+    client = SimpleNamespace(wallet="0xw", post_order=fake_post)
+    monkeypatch.setattr(trade.approvals, "submit_missing",
+                        lambda c, strict: approvals_called.append(strict) or [])
 
     emitted = []
     monkeypatch.setattr(trade, "emit", lambda fmt, d: emitted.append(d))
@@ -242,7 +240,7 @@ def test_submit_retries_after_allowance_error(monkeypatch):
     result = trade._submit(client, signed)
 
     assert result.ok is True
-    assert approvals_called, "setup_trading_approvals must be called"
+    assert approvals_called == [True], "missing approvals must be submitted before the retry"
     assert len(calls) == 2  # first failed, retry succeeded
 
 
