@@ -11,7 +11,7 @@ from polymarket.errors import UserInputError
 from polymarket.environments import PRODUCTION
 from polymarket.models.trading import MissingTradingApprovals, TradingApprovalsState
 
-from poly import config
+from poly import approvals as approvals_mod, config, trade
 from poly.groups import setup
 
 
@@ -76,7 +76,7 @@ def test_approval_retry_only_submits_missing_required_calls(managed, monkeypatch
     a = next(x for x in erc20 if x.spender == cfg.exchange_v3)          # a protocol-v2 approval
     perps = next(x for x in erc20 if x.spender == cfg.perps_deposit_contract)
     auto = next(x for x in erc1155 if x.operator == cfg.auto_redeem_operator)
-    monkeypatch.setattr(setup, "_missing_approvals", Mock(side_effect=[
+    monkeypatch.setattr(approvals_mod, "missing_approvals", Mock(side_effect=[
         _state([a, perps], [auto]).missing, _state([perps], [auto]).missing, _state([a]).missing]))
     ctx = SimpleNamespace(obj=SimpleNamespace(output="json"))
     setup.approve_cmd(ctx)
@@ -93,7 +93,7 @@ def test_approval_checks_respect_public_rpc_batch_limit():
     cfg = config.environment_config(PRODUCTION)
     erc20, erc1155 = approvals._required_trading_approvals(cfg)
     total = len(erc20) + len(erc1155)
-    assert total > setup._RPC_BATCH_LIMIT          # the SDK's single batch would be refused
+    assert total > approvals_mod.RPC_BATCH_LIMIT          # the SDK's single batch would be refused
     sizes = []
     seen = []
 
@@ -112,9 +112,48 @@ def test_approval_checks_respect_public_rpc_batch_limit():
     signer = Account.create().address
     wallet = derive_beacon_deposit_wallet_address(signer, cfg.wallet_derivation)
     client = SimpleNamespace(wallet=wallet, _ctx=SimpleNamespace(rpc=SimpleNamespace(eth_call_batch=eth_call_batch)))
-    missing = setup._missing_approvals(client, cfg)
-    assert max(sizes) <= setup._RPC_BATCH_LIMIT and sum(sizes) == total
+    missing = approvals_mod.missing_approvals(client, cfg)
+    assert max(sizes) <= approvals_mod.RPC_BATCH_LIMIT and sum(sizes) == total
     assert [m.spender for m in missing.erc20] == [erc20[0].spender] and not missing.erc1155
+
+
+def _run_order(monkeypatch, client, missing_sequence):
+    monkeypatch.setattr(approvals_mod, "missing_approvals", Mock(side_effect=missing_sequence))
+    monkeypatch.setattr(trade, "live_price", lambda pub, token, side: None)
+    monkeypatch.setattr(trade, "_preview_dict", lambda *a: {})
+    monkeypatch.setattr(trade, "_build_signed", lambda client, plan: "signed")
+    posted = Mock(return_value="accepted")
+    monkeypatch.setattr(trade.orders, "post_signed_order", posted)
+    monkeypatch.setattr(trade.orders, "describe_response", lambda r: r)
+    monkeypatch.setattr(trade.orders, "is_accepted", lambda r: True)
+    ctx = SimpleNamespace(obj=SimpleNamespace(output="json"))
+    rc = trade.run(ctx, pub=None, secure_factory=lambda: client, target=None,
+                   plan=SimpleNamespace(token_id="t", side="BUY"),
+                   dry_run=False, yes=True)
+    return rc, posted
+
+
+def test_managed_order_first_adds_missing_v2_approvals(managed, monkeypatch):
+    cfg = config.environment_config(PRODUCTION)
+    _, erc1155 = approvals._required_trading_approvals(cfg)
+    module = next(x for x in erc1155 if x.operator == cfg.binary_module)
+    client = Mock(wallet="account")
+    client._ctx.environment_config = cfg
+    rc, posted = _run_order(monkeypatch, client, [_state([], [module]).missing])
+    assert rc == 0 and posted.call_count == 1
+    client.approve_erc1155_for_all.assert_called_once_with(
+        token_address=module.token_address, operator_address=module.operator, approved=True)
+
+
+def test_managed_order_is_not_posted_when_approvals_fail(managed, monkeypatch):
+    cfg = config.environment_config(PRODUCTION)
+    _, erc1155 = approvals._required_trading_approvals(cfg)
+    module = next(x for x in erc1155 if x.operator == cfg.binary_module)
+    client = Mock(wallet="account")
+    client._ctx.environment_config = cfg
+    client.approve_erc1155_for_all.side_effect = ValueError("relayer is paused")
+    with pytest.raises(ValueError, match="paused"):
+        _run_order(monkeypatch, client, [_state([], [module]).missing])
 
 
 def test_managed_wallet_show_never_returns_an_error_as_address(managed, monkeypatch):
