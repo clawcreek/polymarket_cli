@@ -76,8 +76,8 @@ def test_approval_retry_only_submits_missing_required_calls(managed, monkeypatch
     a = next(x for x in erc20 if x.spender == cfg.exchange_v3)          # a protocol-v2 approval
     perps = next(x for x in erc20 if x.spender == cfg.perps_deposit_contract)
     auto = next(x for x in erc1155 if x.operator == cfg.auto_redeem_operator)
-    monkeypatch.setattr(approvals, "get_trading_approvals_state_sync", Mock(side_effect=[
-        _state([a, perps], [auto]), _state([perps], [auto]), _state([a])]))
+    monkeypatch.setattr(setup, "_missing_approvals", Mock(side_effect=[
+        _state([a, perps], [auto]).missing, _state([perps], [auto]).missing, _state([a]).missing]))
     ctx = SimpleNamespace(obj=SimpleNamespace(output="json"))
     setup.approve_cmd(ctx)
     setup.approve_cmd(ctx)
@@ -87,6 +87,34 @@ def test_approval_retry_only_submits_missing_required_calls(managed, monkeypatch
     client.approve_erc20.side_effect = ValueError("relayer is paused")
     with pytest.raises(ValueError, match="paused"):
         setup.approve_cmd(ctx)
+
+
+def test_approval_checks_respect_public_rpc_batch_limit():
+    cfg = config.environment_config(PRODUCTION)
+    erc20, erc1155 = approvals._required_trading_approvals(cfg)
+    total = len(erc20) + len(erc1155)
+    assert total > setup._RPC_BATCH_LIMIT          # the SDK's single batch would be refused
+    sizes = []
+    seen = []
+
+    def eth_call_batch(requests):
+        sizes.append(len(requests))
+        out = []
+        for _ in requests:
+            i = len(seen)
+            seen.append(i)
+            if i < len(erc20):   # allowance: only the first ERC-20 is missing
+                out.append("0x" + ("0" if i == 0 else "f") * 64)
+            else:                # isApprovedForAll: all granted
+                out.append("0x" + "0" * 63 + "1")
+        return out
+
+    signer = Account.create().address
+    wallet = derive_beacon_deposit_wallet_address(signer, cfg.wallet_derivation)
+    client = SimpleNamespace(wallet=wallet, _ctx=SimpleNamespace(rpc=SimpleNamespace(eth_call_batch=eth_call_batch)))
+    missing = setup._missing_approvals(client, cfg)
+    assert max(sizes) <= setup._RPC_BATCH_LIMIT and sum(sizes) == total
+    assert [m.spender for m in missing.erc20] == [erc20[0].spender] and not missing.erc1155
 
 
 def test_managed_wallet_show_never_returns_an_error_as_address(managed, monkeypatch):
