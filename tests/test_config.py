@@ -52,16 +52,19 @@ def test_resolve_environment_overrides_only_set_urls(monkeypatch):
     monkeypatch.setenv("POLYMARKET_CLOB_URL", "http://proxy:7001")
     monkeypatch.setenv("POLYMARKET_GAMMA_URL", "http://proxy:7002")
     from polymarket.environments import PRODUCTION
-    env = config.resolve_environment()
+    env = config.environment_config()
+    prod = config.environment_config(PRODUCTION)
     # overridden
     assert env.clob_url == "http://proxy:7001"
     assert env.gamma_url == "http://proxy:7002"
     # untouched URLs stay production
-    assert env.data_url == PRODUCTION.data_url
+    assert env.data_url == prod.data_url
     # chain id + contract addresses MUST stay production (order signatures depend on them)
-    assert env.chain_id == PRODUCTION.chain_id
-    assert env.collateral_token == PRODUCTION.collateral_token
-    assert env.standard_exchange == PRODUCTION.standard_exchange
+    assert env.chain_id == prod.chain_id
+    assert env.collateral_token == prod.collateral_token
+    assert env.standard_exchange == prod.standard_exchange
+    assert env.exchange_v3 == prod.exchange_v3
+    assert config.resolve_environment().name == PRODUCTION.name
 
 
 def test_resolve_relayer_api_key_none_without_env(monkeypatch):
